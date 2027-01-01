@@ -13,3 +13,5 @@ flutter pub get
 flutter test
 flutter run
 ```
+
+CI runs analysis and tests only. It does not build or upload APKs; Android release APKs are uploaded manually to the draft GitHub release.
