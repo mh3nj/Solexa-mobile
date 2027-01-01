@@ -1,0 +1,67 @@
+name: Android APK Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Draft GitHub release ID to attach the APK to
+        required: true
+        type: string
+        default: '506013614'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ inputs.release_id }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build and publish Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          APK_PATH: build/app/outputs/flutter-apk/app-release.apk
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
+          test -s "$APK_PATH"
+
+          release="$(gh api "/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")"
+          test "$(jq -r '.draft' <<<"$release")" = true
+          test "$(jq -r '.tag_name' <<<"$release")" = v3.0.0
+
+          asset_id="$(jq -r '.assets[] | select(.name == "solexa-mobile-v3.0.0.apk") | .id' <<<"$release")"
+          if [[ -n "$asset_id" ]]; then
+            gh api --method DELETE "/repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
+          fi
+
+          gh api --method POST \
+            "/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=solexa-mobile-v3.0.0.apk" \
+            -H 'Content-Type: application/vnd.android.package-archive' \
+            --input "$APK_PATH" \
+            --jq 'select(.state == "uploaded") | .browser_download_url' >/dev/null
+
+          gh api --method PATCH "/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F draft=false \
+            -f body='SOLEXA Mobile v3.0.0 Android APK built with GitHub Actions. Licensed under the PolyForm Noncommercial License 1.0.0.' \
+            --jq 'select(.draft == false) | .html_url'
